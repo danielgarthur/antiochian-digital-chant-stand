@@ -49,9 +49,10 @@ ANTIOCHIAN_CLIENT_ID = "antiochian_api"
 ANTIOCHIAN_CLIENT_SECRET_ENV = "ANTIOCHIAN_CLIENT_SECRET"
 API_SERVICE_CACHE_PREFIX = "api-service-"
 PDFJS_VERSION = "6.2.108"
+PDFJS_LEGACY_URL = f"https://cdn.jsdelivr.net/npm/pdfjs-dist@{PDFJS_VERSION}/legacy/build"
 PDFJS_FILES = {
-    "pdf.min.mjs": f"https://cdn.jsdelivr.net/npm/pdfjs-dist@{PDFJS_VERSION}/build/pdf.min.mjs",
-    "pdf.worker.min.mjs": f"https://cdn.jsdelivr.net/npm/pdfjs-dist@{PDFJS_VERSION}/build/pdf.worker.min.mjs",
+    "pdf.legacy.min.mjs": f"{PDFJS_LEGACY_URL}/pdf.min.mjs",
+    "pdf.worker.legacy.min.mjs": f"{PDFJS_LEGACY_URL}/pdf.worker.min.mjs",
 }
 PDFJS_VERSION_FILE = ".version"
 

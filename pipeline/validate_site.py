@@ -48,8 +48,8 @@ def main() -> None:
         "js/app.js",
         "js/pdf-viewer.js",
         "js/pitch-pipe.js",
-        "vendor/pdfjs/pdf.min.mjs",
-        "vendor/pdfjs/pdf.worker.min.mjs",
+        "vendor/pdfjs/pdf.legacy.min.mjs",
+        "vendor/pdfjs/pdf.worker.legacy.min.mjs",
     ):
         require_site_file(asset, "site asset")
 

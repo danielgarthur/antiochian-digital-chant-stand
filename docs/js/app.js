@@ -1,5 +1,5 @@
-import { clearPdf, resizePdf, showPdf } from "./pdf-viewer.js?v=a11623e46cbe";
-import { initializePitchPipe } from "./pitch-pipe.js?v=604c4828c06a";
+import { clearPdf, resizePdf, showPdf } from "./pdf-viewer.js?v=990abe847189";
+import { initializePitchPipe } from "./pitch-pipe.js?v=15959e288ffc";
 
 initializePitchPipe();
 

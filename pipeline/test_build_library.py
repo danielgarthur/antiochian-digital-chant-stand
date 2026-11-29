@@ -480,15 +480,15 @@ class BuildLibraryTests(unittest.TestCase):
 
             session.get.assert_not_called()
 
-    def test_pdfjs_version_change_replaces_the_complete_release(self):
+    def test_pdfjs_modern_files_do_not_satisfy_the_legacy_install(self):
         with TemporaryDirectory() as directory:
             docs_dir = Path(directory) / "docs"
             vendor_dir = docs_dir / "vendor" / "pdfjs"
             vendor_dir.mkdir(parents=True)
             (vendor_dir / build_library.PDFJS_VERSION_FILE).write_text(
-                "older-version\n", encoding="utf-8"
+                build_library.PDFJS_VERSION + "\n", encoding="utf-8"
             )
-            for filename in build_library.PDFJS_FILES:
+            for filename in ("pdf.min.mjs", "pdf.worker.min.mjs"):
                 (vendor_dir / filename).write_bytes(b"old")
             responses = []
             for filename in build_library.PDFJS_FILES:
