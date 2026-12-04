@@ -126,6 +126,17 @@ def api_pdf_services(payload: object) -> list[dict[str, str]]:
     return services
 
 
+def liturgical_texts(session: requests.Session, token: str, day: date) -> list[dict[str, str]]:
+    """Return the PDF services the API currently lists for one day."""
+    response = session.get(
+        f"{ANTIOCHIAN_BASE_URL}/api/antiochian/LiturgicalTexts/{day.isoformat()}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    return api_pdf_services(response.json())
+
+
 def antiochian_access_token(session: requests.Session) -> str:
     secret = os.environ.get(ANTIOCHIAN_CLIENT_SECRET_ENV)
     if not secret:
@@ -205,13 +216,7 @@ def download_service_pdfs(
     discovered = []
     for day in dates_between(start, end):
         day_string = day.isoformat()
-        response = session.get(
-            f"{ANTIOCHIAN_BASE_URL}/api/antiochian/LiturgicalTexts/{day_string}",
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=30,
-        )
-        response.raise_for_status()
-        services = api_pdf_services(response.json())
+        services = liturgical_texts(session, token, day)
         print(f"Found {len(services)} PDF services for {day_string}")
         for position, service in enumerate(services):
             remote_name = unquote(urlparse(service["url"]).path).rsplit("/", 1)[-1]
@@ -261,6 +266,7 @@ def download_service_pdfs(
                     "label": service["label"],
                     "path": destination,
                     "order": position,
+                    "sourceUrl": service["url"],
                 }
             )
     return discovered
@@ -570,16 +576,18 @@ def build(args: argparse.Namespace) -> None:
                     usable_links.append({**link, "url": local_url})
             piece["links"] = usable_links
         music = [piece for piece in music if piece["links"]]
-        services.append(
-            {
-                "date": day,
-                "type": service_type,
-                "label": label,
-                "url": publish_service_pdf(source_pdf),
-                "music": music,
-                "_order": source["order"],
-            }
-        )
+        service_entry = {
+            "date": day,
+            "type": service_type,
+            "label": label,
+            "url": publish_service_pdf(source_pdf),
+            "music": music,
+            "_order": source["order"],
+        }
+        if source.get("sourceUrl"):
+            # Lets the late-service watcher compare the live site with the API.
+            service_entry["sourceUrl"] = source["sourceUrl"]
+        services.append(service_entry)
 
     services.sort(
         key=lambda item: (
@@ -593,6 +601,9 @@ def build(args: argparse.Namespace) -> None:
         del service["_order"]
     optimize_published_pdfs(services, report)
     payload = {"services": services}
+    if args.start:
+        # The watcher rebuilds exactly this range when late services appear.
+        payload["range"] = {"start": args.start.isoformat(), "end": build_end.isoformat()}
     (DATA_DIR / "music.json").write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

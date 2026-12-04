@@ -149,6 +149,7 @@ class BuildLibraryTests(unittest.TestCase):
                             "label": "Festal Orthros",
                             "path": input_dir / "api-service-2026-09-06-deadbeef-festal-orthros.pdf",
                             "order": 0,
+                            "sourceUrl": "https://example.org/festal-orthros.pdf",
                         },
                         {
                             "date": "2026-09-06",
@@ -182,6 +183,12 @@ class BuildLibraryTests(unittest.TestCase):
                     ("2026-09-06", "READ"),
                     (None, "OTHER"),
                 ],
+            )
+            payload = json.loads((data_dir / "music.json").read_text())
+            self.assertEqual(payload["range"], {"start": "2026-09-06", "end": "2026-09-06"})
+            self.assertEqual(
+                [service.get("sourceUrl") for service in payload["services"]],
+                ["https://example.org/festal-orthros.pdf", None, None, None],
             )
 
     def test_api_pdf_services_filters_non_pdfs_and_preserves_all_pdf_labels(self):
