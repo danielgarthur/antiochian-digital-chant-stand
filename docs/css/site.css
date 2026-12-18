@@ -49,7 +49,9 @@ button:disabled { cursor: default; opacity: .28; }
 
 .reading-mode {
   --reading-control-size: 44px;
-  --reading-right-inset: max(1rem, env(safe-area-inset-right));
+  --reading-icon-size: 30px;
+  /* Only the transparent outer part of each button may enter the safe-area padding. */
+  --reading-right-inset: max(.5rem, calc(env(safe-area-inset-right) - (var(--reading-control-size) - var(--reading-icon-size))));
 }
 
 .reading-mode .controls {
@@ -68,7 +70,7 @@ button:disabled { cursor: default; opacity: .28; }
 .reading-controls-button {
   display: grid;
   align-items: center;
-  justify-items: end;
+  justify-items: start;
   min-width: var(--reading-control-size);
   min-height: var(--reading-control-size);
   padding: 0;
@@ -79,8 +81,8 @@ button:disabled { cursor: default; opacity: .28; }
 .reading-controls-button[hidden] { display: none; }
 
 .reading-controls-button svg {
-  width: 30px;
-  height: 30px;
+  width: var(--reading-icon-size);
+  height: var(--reading-icon-size);
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 50%;
@@ -643,7 +645,7 @@ body:not(.notes-mode) .music-row { margin-bottom: 0; }
 .viewer { min-height: 60vh; padding: .7rem; }
 
 .reading-mode .viewer {
-  padding-right: calc(var(--reading-right-inset) + var(--reading-control-size) + .25rem);
+  padding-right: calc(var(--reading-right-inset) + var(--reading-control-size) + .625rem);
 }
 
 body:not(.notes-mode) .viewer { padding-top: .35rem; }
