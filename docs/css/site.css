@@ -47,6 +47,52 @@ button:disabled { cursor: default; opacity: .28; }
   box-shadow: 0 2px 7px #0004;
 }
 
+.reading-mode .controls {
+  position: fixed;
+  max-height: 100dvh;
+  overflow-y: auto;
+}
+
+.reading-navigation {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(.45rem, env(safe-area-inset-bottom));
+  z-index: 11;
+}
+
+.reading-controls-button {
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.reading-controls-button[hidden] { display: none; }
+
+.reading-controls-button svg {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--green);
+  fill: none;
+  stroke: white;
+  stroke-width: 2;
+  stroke-linecap: round;
+  box-shadow: 0 1px 4px #0004;
+}
+
+.reading-controls-button[aria-expanded="false"] .hide-controls-icon,
+.reading-controls-button[aria-expanded="true"] .show-controls-icon { display: none; }
+
+.notes-mode .reading-notes-icon,
+body:not(.notes-mode) .reading-music-icon { display: none; }
+
 .top-row {
   position: relative;
   max-width: 70rem;
@@ -462,6 +508,9 @@ body:not(.notes-mode) .music-row { margin-bottom: 0; }
   touch-action: manipulation;
 }
 
+.reading-mode-action { min-height: 3rem; border: 0; text-align: left; background: none; }
+.reading-mode-action[hidden] { display: none; }
+
 .download-action:active { background: var(--green-light); }
 
 .download-action:focus-visible,
@@ -666,6 +715,10 @@ body:not(.notes-mode) .viewer { padding-top: .35rem; }
 
 @media (orientation: landscape) and (max-height: 700px) {
   .controls { padding-top: .25rem; }
+  .controls, .viewer {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
   .nav-row, .music-row { margin-bottom: .2rem; }
   .music-row { --music-control-height: 2.35rem; }
   .arrow, #musicSelect { min-height: 2.35rem; }

@@ -11,7 +11,8 @@ const elements = Object.fromEntries(
     "closeSettings", "settings", "pdfFallbackDialog", "pdfFallbackTitle", "pdfFallbackDescription",
     "closePdfFallback", "keepPdfCopy", "switchPdfCopy", "actionsButton", "actionsDialog", "closeActions",
     "downloadPdf", "downloadDescription", "showBilingualServices", "viewToggle", "notesIcon", "musicIcon",
-    "musicPages", "notesPages", "message",
+    "musicPages", "notesPages", "message", "musicControls", "readingControlsButton", "readingModeButton", "readingModeLabel",
+    "readingNavigation", "readingShortcuts", "readingHymnButtons", "readingPrevious", "readingNext", "readingViewToggle",
   ].map((id) => [id, document.getElementById(id)])
 );
 
@@ -22,6 +23,8 @@ let serviceIndex = -1;
 let musicIndex = 0;
 let settingIndex = 0;
 let viewMode = "notes";
+const landscapePhone = window.matchMedia("(orientation: landscape) and (max-height: 500px) and (max-width: 1000px)");
+let readingModeEnabled = true;
 let activeMusicUrl = null;
 let activeNotesUrl = null;
 const POSITION_STORAGE_KEY = "antiochian-chant-stand:positions:v1";
@@ -375,6 +378,35 @@ function urlFor(mode) {
   return mode === "notes" ? activeNotesUrl : activeMusicUrl;
 }
 
+function setReadingControlsVisible(visible) {
+  elements.musicControls.hidden = !visible;
+  elements.readingShortcuts.hidden = visible;
+  const label = visible ? "Hide controls" : "Show controls";
+  elements.readingControlsButton.setAttribute("aria-label", label);
+  elements.readingControlsButton.title = label;
+  elements.readingControlsButton.setAttribute("aria-expanded", String(visible));
+  if (!visible) elements.schedule.open = false;
+}
+
+function updateReadingMode() {
+  const available = landscapePhone.matches;
+  const active = available && readingModeEnabled;
+  elements.readingModeButton.hidden = !available;
+  elements.readingModeLabel.textContent = active ? "Exit reading mode" : "Enter reading mode";
+  const wasActive = document.body.classList.contains("reading-mode");
+  if (active === wasActive) return;
+  document.body.classList.toggle("reading-mode", active);
+  elements.readingNavigation.hidden = !active;
+  setReadingControlsVisible(!active);
+}
+
+function readingLine() {
+  // The overlay can come and go without changing the document's scroll anchor.
+  return document.body.classList.contains("reading-mode")
+    ? 0
+    : elements.musicControls.getBoundingClientRect().bottom;
+}
+
 function rememberPosition(mode) {
   const pages = pagesFor(mode);
   const url = urlFor(mode);
@@ -385,10 +417,10 @@ function rememberPosition(mode) {
   // Anchor the first unobscured line to a page and a proportional position in
   // that page. Unlike a raw pixel offset, this remains meaningful when tablet
   // rotation changes the rendered page height.
-  const readingLine = document.querySelector(".controls").getBoundingClientRect().bottom;
+  const line = readingLine();
   let shell = null;
   for (const candidate of shells) {
-    if (candidate.getBoundingClientRect().top > readingLine) break;
+    if (candidate.getBoundingClientRect().top > line) break;
     shell = candidate;
   }
 
@@ -400,7 +432,7 @@ function rememberPosition(mode) {
   const bounds = shell.getBoundingClientRect();
   savePosition(url, {
     page: Number(shell.dataset.page),
-    progress: bounds.height ? (readingLine - bounds.top) / bounds.height : 0,
+    progress: bounds.height ? (line - bounds.top) / bounds.height : 0,
   });
 }
 
@@ -423,10 +455,9 @@ function restorePosition(mode, url) {
   } else if (savedPosition) {
     const shell = pages.querySelector(`[data-page="${savedPosition.page}"]`);
     if (shell) {
-      const readingLine = document.querySelector(".controls").getBoundingClientRect().bottom;
       const bounds = shell.getBoundingClientRect();
       top = window.scrollY + bounds.top
-        + savedPosition.progress * bounds.height - readingLine;
+        + savedPosition.progress * bounds.height - readingLine();
     }
   }
   window.scrollTo({ top });
@@ -496,11 +527,13 @@ function safeFilenamePart(value) {
     .replace(/^-|-$/g, "");
 }
 
-function updateDownloadAction() {
+function updateViewActions() {
   const service = services[serviceIndex];
   const piece = service?.music[musicIndex];
   const link = piece?.links[settingIndex];
   const url = urlFor(viewMode);
+  elements.readingHymnButtons.hidden = viewMode !== "music" || !service || service.music.length < 2;
+  elements.readingViewToggle.hidden = viewMode === "notes" ? !link : !service?.url;
   elements.downloadPdf.hidden = !url;
   if (!url) {
     elements.downloadPdf.removeAttribute("href");
@@ -563,11 +596,14 @@ function setViewMode(nextMode) {
   viewMode = nextMode;
   pagesFor(viewMode).hidden = false;
   document.body.classList.toggle("notes-mode", viewMode === "notes");
+  if (!elements.readingNavigation.hidden) setReadingControlsVisible(false);
   const toggleLabel = viewMode === "notes" ? "Return to music" : "Show service notes";
   elements.notesIcon.toggleAttribute("hidden", viewMode === "notes");
   elements.musicIcon.toggleAttribute("hidden", viewMode !== "notes");
   elements.viewToggle.setAttribute("aria-label", toggleLabel);
   elements.viewToggle.title = toggleLabel;
+  elements.readingViewToggle.setAttribute("aria-label", toggleLabel);
+  elements.readingViewToggle.title = toggleLabel;
 }
 
 function switchView() {
@@ -583,7 +619,7 @@ function switchView() {
   if (viewMode === "notes") activeNotesUrl = url;
   else activeMusicUrl = url;
   loadView(url, viewMode, viewMode === "notes" ? "Loading notes…" : "Loading music…");
-  updateDownloadAction();
+  updateViewActions();
   updateUrl("push");
 }
 
@@ -592,7 +628,7 @@ function render(historyMode = "none") {
   if (!service) {
     clearPdf(elements.musicPages, elements.message, "No services are available yet.");
     clearPdf(elements.notesPages, null, "");
-    updateDownloadAction();
+    updateViewActions();
     return;
   }
   const dayPosition = datedDays.indexOf(service.date);
@@ -679,7 +715,7 @@ function render(historyMode = "none") {
       viewMode === "music" ? elements.message : null,
       "No linked music was found in this service."
     );
-    updateDownloadAction();
+    updateViewActions();
     updateUrl(historyMode);
     return;
   }
@@ -721,7 +757,7 @@ function render(historyMode = "none") {
   activeMusicUrl = musicUrl;
   loadView(musicUrl, "music", "Loading music…");
 
-  updateDownloadAction();
+  updateViewActions();
   updateUrl(historyMode);
 }
 
@@ -785,6 +821,23 @@ elements.musicSelect.addEventListener("change", (event) => {
 });
 elements.settingButton.addEventListener("click", () => elements.settingsDialog.showModal());
 elements.actionsButton.addEventListener("click", () => elements.actionsDialog.showModal());
+landscapePhone.addEventListener("change", updateReadingMode);
+elements.readingPrevious.addEventListener("click", () => moveMusic(-1));
+elements.readingNext.addEventListener("click", () => moveMusic(1));
+elements.readingViewToggle.addEventListener("click", switchView);
+elements.readingControlsButton.addEventListener("click", () => {
+  setReadingControlsVisible(elements.musicControls.hidden);
+});
+elements.readingModeButton.addEventListener("click", () => {
+  elements.actionsDialog.close();
+  rememberPosition(viewMode);
+  readingModeEnabled = !readingModeEnabled;
+  updateReadingMode();
+  const url = urlFor(viewMode);
+  if (url) restorePosition(viewMode, url);
+  const focusTarget = readingModeEnabled ? elements.readingControlsButton : elements.actionsButton;
+  focusTarget.focus({ preventScroll: true });
+});
 elements.closeActions.addEventListener("click", () => elements.actionsDialog.close());
 elements.actionsDialog.addEventListener("click", (event) => {
   if (event.target === elements.actionsDialog) elements.actionsDialog.close();
@@ -837,7 +890,10 @@ elements.closeSettings.addEventListener("click", () => elements.settingsDialog.c
 elements.settingsDialog.addEventListener("click", (event) => {
   if (event.target === elements.settingsDialog) elements.settingsDialog.close();
 });
-elements.viewToggle.addEventListener("click", switchView);
+elements.viewToggle.addEventListener("click", () => {
+  switchView();
+  if (!elements.readingNavigation.hidden) elements.readingControlsButton.focus({ preventScroll: true });
+});
 window.addEventListener("popstate", () => {
   rememberPosition(viewMode);
   if (elements.actionsDialog.open) elements.actionsDialog.close();
@@ -845,6 +901,7 @@ window.addEventListener("popstate", () => {
   restoreUrlChoice();
   render("none");
 });
+updateReadingMode();
 try {
   const response = await fetch("./data/music.json", { cache: "no-store" });
   if (!response.ok) throw new Error(`music.json returned ${response.status}`);

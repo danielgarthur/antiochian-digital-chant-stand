@@ -418,6 +418,59 @@ test("restores a document's reading position after reload", async ({ page }) => 
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(700);
 });
 
+test("landscape reading mode overlays controls without moving the score", async ({ page }) => {
+  await page.setViewportSize({ width: 852, height: 393 });
+  await openApp(page, `?date=${localDay()}&service=ORTHROS&view=music`);
+
+  const controls = page.locator("#musicControls");
+  const score = page.locator("#musicPages .pdf-page-shell").nth(1);
+  const options = page.getByRole("button", { name: "More options" });
+  const showControls = page.getByRole("button", { name: "Show controls" });
+  const hideControls = page.getByRole("button", { name: "Hide controls" });
+  const scoreTop = () => score.evaluate((element) => element.getBoundingClientRect().top);
+
+  await expect(controls).toBeHidden();
+  await expect(showControls).toBeVisible();
+  const touchTarget = await showControls.boundingBox();
+  expect(touchTarget.width).toBeGreaterThanOrEqual(44);
+  expect(touchTarget.height).toBeGreaterThanOrEqual(44);
+  await showControls.click();
+  await options.click();
+  await page.getByRole("button", { name: "Exit reading mode" }).click();
+  await expect(controls).toBeVisible();
+  await expect(showControls).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 1500));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1500);
+  const firstReadingLine = await controls.evaluate((element) => element.getBoundingClientRect().bottom);
+  const offsetInScore = firstReadingLine - await scoreTop();
+
+  await options.click();
+  const enterReadingMode = page.getByRole("button", { name: "Enter reading mode" });
+  await enterReadingMode.click();
+  await expect(controls).toBeHidden();
+  await expect.poll(scoreTop).toBeCloseTo(-offsetInScore, 0);
+  await expect(showControls).toHaveAttribute("aria-expanded", "false");
+
+  const beforeOverlay = await scoreTop();
+  await showControls.click();
+  await expect(controls).toHaveCSS("position", "fixed");
+  await expect(hideControls).toHaveAttribute("aria-expanded", "true");
+  expect(await scoreTop()).toBe(beforeOverlay);
+  await hideControls.click();
+  await expect(controls).toBeHidden();
+  expect(await scoreTop()).toBe(beforeOverlay);
+
+  await showControls.click();
+  await options.click();
+  await page.getByRole("button", { name: "Exit reading mode" }).click();
+  await expect(controls).toHaveCSS("position", "sticky");
+  await expect.poll(scoreTop).toBeCloseTo(firstReadingLine - offsetInScore, 0);
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await options.click();
+  await expect(enterReadingMode).toBeHidden();
+});
+
 test("mobile navigation stays within the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, `?date=${localDay()}&service=ORTHROS&view=music`);
@@ -426,6 +479,49 @@ test("mobile navigation stays within the viewport", async ({ page }) => {
   await page.locator("#nextMusic").click();
   await expect(page.locator("#musicSelect")).toHaveValue("1");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("reading mode shortcuts switch hymns and open notes without losing the score position", async ({ page }) => {
+  await page.setViewportSize({ width: 852, height: 393 });
+  await openApp(page, `?date=${localDay()}&service=ORTHROS&view=music`);
+
+  const controls = page.locator("#musicControls");
+  const shortcuts = page.getByRole("group", { name: "Reading mode navigation" });
+  const previous = shortcuts.getByRole("button", { name: "Previous hymn" });
+  const next = shortcuts.getByRole("button", { name: "Next hymn" });
+  const notes = shortcuts.getByRole("button", { name: "Show service notes" });
+  await page.getByRole("button", { name: "Show controls" }).click();
+  await expect(next).toBeHidden();
+  await page.getByRole("button", { name: "Hide controls" }).click();
+
+  await next.click();
+  await expect(page.locator("#musicPages")).toHaveAttribute("data-pdf-url", /beta\.pdf$/);
+  await previous.click();
+  await expect(page.locator("#musicPages")).toHaveAttribute("data-pdf-url", /alpha-stam-optimized-v1\.pdf$/);
+  await expect(controls).toBeHidden();
+
+  await page.evaluate(() => window.scrollTo(0, 1500));
+  await notes.click();
+  await expect(next).toBeHidden();
+  await expect(controls).toBeHidden();
+  await expect(page.locator("#notesPages")).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await page.getByRole("button", { name: "Show controls" }).click();
+  await expect(controls).toHaveCSS("position", "fixed");
+  await expect(page.locator(".music-row")).toBeHidden();
+  expect(await page.evaluate(() => window.scrollY)).toBe(500);
+  await page.getByRole("button", { name: "Hide controls" }).click();
+  await shortcuts.getByRole("button", { name: "Return to music" }).click();
+  await expect(controls).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1500);
+
+  await notes.click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(500);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show controls" })).toBeVisible();
+  await expect(controls).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(500);
 });
 
 test("mobile schedule separates the date and service into centered lines", async ({ page }) => {

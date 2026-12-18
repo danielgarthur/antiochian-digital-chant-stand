@@ -1,217 +1,81 @@
 # Antiochian Digital Chant Stand
 
-A small, static, touch-friendly website that displays the liturgical notes and music used by the Antiochian Orthodox Christian Archdiocese of North America. The generated `docs/` directory can be published directly
-with GitHub Pages.
+A touch-friendly website for using the service texts and sheet music of the Antiochian Orthodox Christian Archdiocese of North America at the chant stand.
 
-## First-time setup
+- Browse services by date and switch between **Notes** and **Music**.
+- Tap a music link in the service notes to jump to that hymn and setting. The browser remembers your reading position for each PDF.
+- Open the pitch pipe with the tuning-fork button to play a reference tone from C3 to B4.
 
-Python 3.10 or newer is recommended.
+## Quick start
+
+From the repository root, use Python 3.10 or newer and Node.js 24, the version used in CI.
 
 ```sh
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-## Build a date range
-
-```sh
+.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python pipeline/build_local.py --start 2026-09-05 --end 2026-09-07
+npm run dev
 ```
 
-The range is inclusive. When a range is supplied, recognized dated service PDFs
-outside that range are excluded from the generated library, even if they remain in
-`pipeline/input/` from an earlier run. In-range and undated manual inputs are included;
-when an in-range manual file duplicates the same date and service family from the current
-API manifest, the API version wins. For just the current day:
+Open [http://localhost:8000](http://localhost:8000). The date range is inclusive. The local builder fetches available service PDFs and their linked music from the Archdiocese's website. The development server refreshes frontend asset versions and serves editable files without caching.
+
+## Build and maintain the library
+
+Use `--today` to build today's services.
 
 ```sh
 .venv/bin/python pipeline/build_local.py --today
 ```
 
-The builder obtains a short-lived access token and asks the Archdiocese's
-`LiturgicalTexts/{date}` API for each date. Every entry whose public URL ends in
-`.pdf` is downloaded; entries for other formats such as RTF are ignored. It then
-extracts the music links, downloads each unique music PDF, and writes
-`docs/data/music.json`. If one advertised service PDF cannot be downloaded or is not
-actually a PDF, that service is reported and skipped without aborting the rest of the
-date range.
+To check for updated downloads on a build, add `--refresh-services` for service PDFs or `--refresh-music` for music PDFs.
 
-For local development, `build_local.py` discovers the current credential from the
-JavaScript published by `antiochian.org`, keeps it in process memory, and then runs
-the normal builder. It neither displays nor stores the credential. You can pass it
-the same command-line options as `build_library.py`.
+### Add service and music PDFs
 
-Deployments deliberately do not scrape the frontend. Add `ANTIOCHIAN_CLIENT_SECRET`
-as a GitHub Actions repository secret; the workflow supplies it to
-`build_library.py`. Access tokens are obtained afresh and are never stored.
+- Put local service PDFs in `pipeline/input/`. These PDFs are ignored by Git.
+- Put parish-specific service PDFs in [`pipeline/special-input/`](pipeline/special-input/) to include them in deployed builds. Commit accompanying music under [`special-music/`](special-music/) and use the music files' GitHub URLs in the service PDF.
+- Name dated service files like `Sep 06 2026 ORTHROS.pdf` or `Sep 24 2026 VIGIL.pdf`. Files without a recognized date appear as undated entries.
 
-You can also place service PDFs in `pipeline/input/` by hand and run:
+Run the library builder without date arguments to use local and committed service PDFs.
 
 ```sh
 .venv/bin/python pipeline/build_library.py
 ```
 
-Use the upstream filename convention, such as `Sep 06 2026 ORTHROS.pdf`, so the site
-can assign the date and service. Other PDF names are still included under their own
-filename as undated music.
+When you supply a date range, the build includes in-range and undated manual inputs and gives the API's PDF precedence when the date and service type match.
 
-Parish-specific services that should be committed and deployed belong in
-`pipeline/special-input/`. The same dated filename convention applies, with `VIGIL`
-also recognized (for example, `Sep 24 2026 VIGIL.pdf`). Music PDFs committed beneath
-`special-music/` can be linked from the service PDF using their GitHub file URLs; the
-builder reads those files directly from the checkout and publishes content-hashed copies.
+### Validate and test
 
-Downloaded music is content-hashed and retained separately in
-`pipeline/.music-cache/` for reuse. The builder checks cached music at most once per
-day and uses HTTP validators when the source server provides them. Published PDFs in
-`docs/` are pruned to exactly those referenced by the current library; pruning them
-does not discard the download cache. Use `--refresh-music` or `--refresh-services` to
-force a check.
-
-The builder also adds content-version query parameters to the CSS and JavaScript
-references. Frontend files are cached while unchanged, but editing them and rebuilding
-produces a new URL that bypasses stale tablet browser caches. JavaScript module imports
-are versioned as well.
-
-## Preview the site
-
-Generated service PDFs, music PDFs, `music.json`, and the downloaded PDF.js files are
-ignored by Git but remain on your computer. To refresh them and preview the result:
+Run site validation after generating the library. The Playwright tests use fixture data and can run independently of the library build.
 
 ```sh
-.venv/bin/python pipeline/build_local.py --start 2026-09-05 --end 2026-09-07
-npm run dev
-```
-
-Browsers do not allow the site to fetch JSON from a `file://` URL, so it must be opened
-through the local server rather than by opening `index.html` directly. The development
-server refreshes the generated content hashes before startup and disables caching for
-the HTML, application assets, and generated JSON. This avoids stale assets in Safari
-and device simulators while leaving the production cache policy unchanged.
-
-Then open <http://localhost:8000>.
-
-Run `.venv/bin/python pipeline/validate_site.py` for the same pre-deployment validation used by
-GitHub Actions.
-
-Run the browser-level UI tests with:
-
-```sh
+.venv/bin/python pipeline/validate_site.py
+.venv/bin/python -m unittest discover -s pipeline -p 'test_*.py'
 npm ci
 npx playwright install chromium
 npm run test:ui
 ```
 
-The UI suite uses deterministic service data and a lightweight PDF-viewer substitute.
-It covers navigation, settings, embedded music links, browser history, saved reading
-positions, and a mobile viewport without downloading live service files.
+## Deploy to GitHub Pages
 
-## Pitch pipe
+1. In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
+2. Add `ANTIOCHIAN_CLIENT_SECRET` as a GitHub Actions repository secret.
 
-The tuning-fork button in the header opens the pitch pipe from notes or music.
-Choose a chromatic pitch (C3–B4), then tap Play for a two-second reference tone.
-Octave 4 is the default; large **3** and **4** buttons switch octaves with one tap;
-tap Stop sound or close the panel to silence it with an 8 ms fade that avoids clicks. Selecting a note is
-silent. The last pitch and tone level are remembered on this browser, including
-across reloads. New users start at a quiet 5%. Raising the slider fades the current
-tone up over approximately 150 ms. Decreases, including mute, respond in about
-10 ms with brief smoothing to avoid clicks. Adjusting the level
-never starts a tone or extends its two-second duration. Opening the panel is silent.
+The deployment workflow runs on pushes to `master` and on Saturdays at 11:17 a.m. Central time. You can also run it manually with an optional date range. By default it builds nine days, from the most recent Saturday through the following weekend's Sunday. A failed or empty build leaves the last successful deployment online. [Deployment workflow](.github/workflows/deploy-pages.yml)
 
-Audio is synthesized locally with Web Audio, with gentle attack and release.
-The standard timbre uses stronger second and third harmonics in octave 3 to help
-low notes carry through tablet speakers. Octave 4 keeps the soft fundamental and
-faint second harmonic. Both waveforms retain the same peak output ceiling.
-To soften the louder high notes heard on the tablet, gain decreases smoothly by
-approximately 6 dB per octave above C4. C4 and lower notes retain their existing
-gain; B4 is about 5.5 dB lower than C4 at the same slider setting. This adjustment
-only attenuates output and also applies to live volume changes.
-No audio samples or third-party
-sound assets are used. Peak digital output is capped at 0.20 (approximately
-−14 dBFS), based on tablet testing, with a first-use maximum of 0.01 (−40 dBFS) before pitch attenuation. These limits reduce output.
-Playback stops on backgrounding, lost window focus, navigation, or audio interruption
-and never resumes automatically. No offline cache is provided.
-Backgrounding or losing focus disconnects all audio nodes and discards the context;
-the next explicit Play tap creates a fresh context. A resume that remains pending
-for 1.5 seconds, or an audio clock that does not advance within 500 ms of scheduling
-a tone, is discarded with a prompt to tap Play again. Canceled attempts never retry
-automatically, and late events from discarded contexts cannot cancel new playback.
+The service watcher checks the live site daily for upcoming weekend dates with no services. If the Archdiocese has posted PDFs for those dates, it triggers a rebuild of the deployed date range. [Service watcher workflow](.github/workflows/watch-services.yml)
 
-Mobile sound quality and final speaker loudness should be checked on physical
-iOS and Android devices before using the feature during a service.
+## Repository layout
 
-Calibration and debug controls have been removed. Tones use the standard timbre,
-150 ms attack, 200 ms release, and two-second duration. On upgrade, saved volume
-percentages from the former 0.05 ceiling are divided by four (rounded down) to
-avoid an unexpected output increase; mute stays muted. Existing users receive
-the octave-4 default once, then subsequent octave choices and volume are saved.
+| Path | Contents |
+| --- | --- |
+| [`docs/`](docs/) | Static site source and the directory published to GitHub Pages |
+| [`pipeline/`](pipeline/) | Library builder, PDF processing, site validation, and unit tests |
+| [`tests/`](tests/) | Playwright UI tests and fixtures |
 
-## GitHub Pages deployment
+The build generates `docs/data/music.json`, `docs/data/build-report.json`, service PDFs in `docs/services/`, music PDFs in `docs/pdfs/`, and PDF.js in `docs/vendor/pdfjs/`. Git ignores these outputs and the local download caches under `pipeline/`.
 
-`.github/workflows/deploy-pages.yml` builds and deploys the site without committing any
-generated PDFs. It runs on pushes to `master`, can be started manually with an optional
-date range, and runs each Saturday at 11:17 AM America/Chicago. Its automatic range is
-the most recent Saturday (including the build day) through the following weekend's
-Sunday, a nine-day inclusive window. This keeps the previous weekend available during
-weekday rebuilds; a Saturday build starts with that Saturday and includes the next
-Saturday and Sunday. Unpublished service files are simply skipped.
+Maintainer references include the [pitch pipe](docs/js/pitch-pipe.js), [music link parser](pipeline/extract_music_links.py), and [PDF optimizer](pipeline/optimize_pdfs.py).
 
-In the repository's GitHub settings, set **Pages → Build and deployment → Source** to
-**GitHub Actions**. A failed or empty build stops before deployment, leaving the last
-successful site online.
+## License
 
-## What is generated
-
-- `docs/data/music.json` — ordered services and music metadata
-- `docs/pdfs/` — content-hashed music PDFs
-- `docs/services/` — content-hashed source service PDFs used by the Notes view
-- `docs/vendor/pdfjs/` — the pinned PDF.js browser library
-- `pipeline/.download-cache.json` — local download metadata
-- `pipeline/.music-cache/` — persistent downloaded music used to populate `docs/pdfs/`
-
-These are build outputs and are not stored in Git history.
-
-The HTML, CSS, and JavaScript are ordinary hand-maintainable files. The interface
-defaults to today's Orthros when available, keeps Orthros immediately before Liturgy,
-and provides separate arrows for dates, services, and music within a service. Tap the
-date in the expanded controls to jump directly to any date in the library. Service
-arrows continue chronologically across date boundaries.
-The date and service controls are collapsed by default; tap the compact current-service
-line to reveal them. They remain open while changing dates or services so that several
-nearby selections can be browsed without repeatedly reopening the controls.
-
-When a piece has multiple settings, the site prefers `STAM`, `CROW`, `KARAM`,
-`EL MASSIH`, then `CHANT`. Unlisted settings retain their order from the service PDF.
-This list is named `PREFERRED_SETTINGS` near the top of `docs/js/app.js` so it is easy
-to change by hand. The selected setting appears beside the piece count only when a
-choice is available; tapping it opens the setting chooser.
-
-Hymns are numbered in the music dropdown. The previous and next hymn arrows wrap
-from the beginning to the end and from the end back to the beginning.
-
-Linked parenthetical labels become setting names regardless of capitalization.
-The service-text label `(twelve times)` uses `Default` and inherits the preceding
-centered section heading as its title. A parenthetical label enclosed in literal
-double asterisks, such as `(**As one valiant**)`, identifies the model melody for a
-prosomoion or automelon rather than a separate setting, so it also uses `Default`.
-
-The `Notes` button switches between the current service text and the selected music.
-Tapping an embedded music link in the Notes view switches directly to that hymn and
-setting in the Music view instead of opening or downloading the linked PDF.
-Every service and music PDF remembers its own reading position in the browser, including
-across reloads and discarded tabs. Positions that have not been used for 90 days expire,
-and only the 100 most recently used documents are retained. A PDF not previously opened
-starts at the top. Pages outside the nearby screen area are released from memory so
-repeated switching remains practical on tablets.
-
-During a build, a strict music-PDF optimizer looks for a pathological encoding made
-entirely of hundreds of contiguous, one-pixel-high image strips arranged as a small
-number of adjacent columns. Service-note PDFs are never optimization candidates. It
-consolidates only that bounded artwork region into a single image.
-The source PDF remains untouched and both copies are published. Builds log every
-optimization and write optimized, missing, and failed-optimization lists to the GitHub
-Actions run summary. For optimized music, a small **Having trouble?** control appears
-beside the music position and setting. It explains the tradeoff before switching files,
-preserves the reading position, and becomes an **Original PDF** status control when the
-fallback is active.
+The project code is available under the [MIT License](LICENSE).
