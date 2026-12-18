@@ -1,4 +1,4 @@
-import { clearPdf, resizePdf, showPdf } from "./pdf-viewer.js?v=990abe847189";
+import { clearPdf, resizePdf, showPdf } from "./pdf-viewer.js?v=c0c0d9600074";
 import { initializePitchPipe } from "./pitch-pipe.js?v=15959e288ffc";
 
 initializePitchPipe();
@@ -491,8 +491,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushCurrentPosition();
 });
 
-window.addEventListener("resize", () => {
-  if (window.innerWidth === viewportWidth && resizeTimer === null) return;
+function updateDocumentLayout() {
+  updateReadingMode();
+  resizePdf(elements.musicPages);
+  resizePdf(elements.notesPages);
+}
+
+function scheduleDocumentResize() {
   restoringPosition = true;
   if (scrollFrame !== null) {
     cancelAnimationFrame(scrollFrame);
@@ -502,13 +507,16 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => {
     resizeTimer = null;
     viewportWidth = window.innerWidth;
-    resizePdf(elements.musicPages);
-    resizePdf(elements.notesPages);
+    updateDocumentLayout();
     const url = urlFor(viewMode);
     if (url) restorePosition(viewMode, url);
     else restoringPosition = false;
     updateServiceScrollAffordance();
   }, 100);
+}
+
+window.addEventListener("resize", () => {
+  if (window.innerWidth !== viewportWidth) scheduleDocumentResize();
 });
 
 function loadView(url, mode, loadingText) {
@@ -821,7 +829,7 @@ elements.musicSelect.addEventListener("change", (event) => {
 });
 elements.settingButton.addEventListener("click", () => elements.settingsDialog.showModal());
 elements.actionsButton.addEventListener("click", () => elements.actionsDialog.showModal());
-landscapePhone.addEventListener("change", updateReadingMode);
+landscapePhone.addEventListener("change", scheduleDocumentResize);
 elements.readingPrevious.addEventListener("click", () => moveMusic(-1));
 elements.readingNext.addEventListener("click", () => moveMusic(1));
 elements.readingViewToggle.addEventListener("click", switchView);
@@ -832,7 +840,7 @@ elements.readingModeButton.addEventListener("click", () => {
   elements.actionsDialog.close();
   rememberPosition(viewMode);
   readingModeEnabled = !readingModeEnabled;
-  updateReadingMode();
+  updateDocumentLayout();
   const url = urlFor(viewMode);
   if (url) restorePosition(viewMode, url);
   const focusTarget = readingModeEnabled ? elements.readingControlsButton : elements.actionsButton;

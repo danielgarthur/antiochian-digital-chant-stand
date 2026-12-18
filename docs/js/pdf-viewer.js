@@ -163,6 +163,14 @@ function setPageWidth(record) {
   );
 }
 
+function rememberHorizontalPan(record) {
+  const pages = record.pagesElement;
+  // A resize can clamp scrollLeft before the PDF has been scaled to fit.
+  if (!record.layoutWidth || pages.clientWidth !== record.layoutWidth || record.pinch) return;
+  const range = pages.scrollWidth - record.layoutWidth;
+  record.horizontalPan = range > 0 ? clamp(pages.scrollLeft / range, 0, 1) : 0;
+}
+
 function anchorAtPoint(record, clientX, clientY) {
   const element = document.elementFromPoint(clientX, clientY);
   const shell = element?.closest?.(".pdf-page-shell")
@@ -196,6 +204,7 @@ function applyZoom(record, zoom, clientX, clientY, anchor) {
   record.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
   setPageWidth(record);
   keepAnchorAtPoint(record, anchor, clientX, clientY);
+  rememberHorizontalPan(record);
 }
 
 function resetToOverview(record, clientX, clientY) {
@@ -244,7 +253,7 @@ function clearPinchPreview(record, pinch) {
   });
 }
 
-function installPinchZoom(record) {
+function installInteractions(record) {
   const pages = record.pagesElement;
   const controller = new AbortController();
   const { signal } = controller;
@@ -384,6 +393,7 @@ function installPinchZoom(record) {
   pages.addEventListener("touchend", touchEnd, { passive: false, signal });
   pages.addEventListener("touchcancel", touchEnd, { passive: false, signal });
   pages.addEventListener("dblclick", doubleClick, { signal });
+  pages.addEventListener("scroll", () => rememberHorizontalPan(record), { passive: true, signal });
   const touchManager = new pdfjsLib.TouchManager({
     container: pages,
     onPinchStart: pinchStart,
@@ -392,7 +402,7 @@ function installPinchZoom(record) {
     signal,
   });
 
-  record.removePinchZoom = () => {
+  record.removeInteractions = () => {
     controller.abort();
     touchManager.destroy();
   };
@@ -422,7 +432,7 @@ function observePages(record) {
 function dispose(record) {
   record.generation += 1;
   record.observer?.disconnect();
-  record.removePinchZoom?.();
+  record.removeInteractions?.();
   record.pagesElement.style.removeProperty("--pdf-page-width");
   record.pagesElement.classList.remove("pdf-pinch-preview");
   record.pagesElement.querySelectorAll("canvas").forEach(clearCanvas);
@@ -438,6 +448,7 @@ export async function showPdf(url, pagesElement, messageElement, loadingText = "
   const existing = views.get(pagesElement);
   if (existing?.url === absoluteUrl) {
     existing.onLink = onLink;
+    resizePdf(pagesElement);
     if (messageElement) messageElement.textContent = "";
     return;
   }
@@ -451,6 +462,8 @@ export async function showPdf(url, pagesElement, messageElement, loadingText = "
     generation: (existing?.generation || 0) + 1,
     renderRevision: 0,
     overviewWidth: Math.min(availablePageWidth(pagesElement), 1100),
+    layoutWidth: pagesElement.clientWidth,
+    horizontalPan: 0,
     zoom: MIN_ZOOM,
     interacting: false,
     pinch: null,
@@ -463,7 +476,7 @@ export async function showPdf(url, pagesElement, messageElement, loadingText = "
   views.set(pagesElement, record);
   pagesElement.replaceChildren();
   setPageWidth(record);
-  installPinchZoom(record);
+  installInteractions(record);
   if (messageElement) messageElement.textContent = loadingText;
 
   try {
@@ -504,10 +517,20 @@ export function resizePdf(pagesElement) {
   const record = views.get(pagesElement);
   if (!record) return;
   const overviewWidth = Math.min(availablePageWidth(pagesElement), 1100);
-  if (Math.abs(overviewWidth - record.overviewWidth) < 1) return;
+  const layoutWidth = pagesElement.clientWidth;
+  if (overviewWidth === record.overviewWidth && layoutWidth === record.layoutWidth) return;
+  if (record.pinch) {
+    clearPinchPreview(record, record.pinch);
+    record.pinch = null;
+    record.interacting = false;
+  }
   record.overviewWidth = overviewWidth;
+  record.layoutWidth = layoutWidth;
   setPageWidth(record);
-  invalidatePages(record);
+  if (layoutWidth) {
+    pagesElement.scrollLeft = record.horizontalPan * (pagesElement.scrollWidth - layoutWidth);
+    invalidatePages(record);
+  }
 }
 
 export function clearPdf(pagesElement, messageElement, text) {

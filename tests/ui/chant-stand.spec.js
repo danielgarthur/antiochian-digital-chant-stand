@@ -481,6 +481,39 @@ test("mobile navigation stays within the viewport", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+for (const view of ["music", "notes"]) {
+  test(`reading mode keeps zoomed ${view} out of the controls gutter`, async ({ page }) => {
+    await page.setViewportSize({ width: 852, height: 393 });
+    await openApp(page, `?date=${localDay()}&service=ORTHROS&view=${view}`);
+    const pages = page.locator(`#${view}Pages`);
+    const navigation = page.getByRole("group", { name: "Reading mode navigation" });
+    const showControls = page.getByRole("button", { name: "Show controls" });
+    await expect(navigation).toBeVisible();
+    const zoomed = await pages.evaluate((element) => {
+      const pageShell = element.querySelector(".pdf-page-shell");
+      pageShell.style.width = "140%";
+      const bounds = element.getBoundingClientRect();
+      const gutterLeft = document.querySelector("#readingNavigation").getBoundingClientRect().left;
+      element.scrollLeft = element.scrollWidth;
+      const hit = document.elementFromPoint((bounds.right + gutterLeft) / 2, 200);
+      return {
+        width: bounds.width,
+        right: bounds.right,
+        gutterLeft,
+        gutterShowsPdf: element.contains(hit),
+        horizontalScroll: element.scrollLeft,
+      };
+    });
+    expect(zoomed.horizontalScroll).toBeGreaterThan(0);
+    expect(zoomed.right).toBeLessThan(zoomed.gutterLeft);
+    expect(zoomed.gutterShowsPdf).toBe(false);
+
+    await showControls.click();
+    expect((await pages.boundingBox()).width).toBe(zoomed.width);
+    expect(await pages.evaluate((element) => element.scrollLeft)).toBe(zoomed.horizontalScroll);
+  });
+}
+
 test("reading mode shortcuts switch hymns and open notes without losing the score position", async ({ page }) => {
   await page.setViewportSize({ width: 852, height: 393 });
   await openApp(page, `?date=${localDay()}&service=ORTHROS&view=music`);

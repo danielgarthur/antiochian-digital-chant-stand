@@ -47,6 +47,11 @@ button:disabled { cursor: default; opacity: .28; }
   box-shadow: 0 2px 7px #0004;
 }
 
+.reading-mode {
+  --reading-control-size: 44px;
+  --reading-right-inset: max(1rem, env(safe-area-inset-right));
+}
+
 .reading-mode .controls {
   position: fixed;
   max-height: 100dvh;
@@ -55,7 +60,7 @@ button:disabled { cursor: default; opacity: .28; }
 
 .reading-navigation {
   position: fixed;
-  right: max(1rem, env(safe-area-inset-right));
+  right: var(--reading-right-inset);
   bottom: max(.45rem, env(safe-area-inset-bottom));
   z-index: 11;
 }
@@ -64,8 +69,8 @@ button:disabled { cursor: default; opacity: .28; }
   display: grid;
   align-items: center;
   justify-items: end;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--reading-control-size);
+  min-height: var(--reading-control-size);
   padding: 0;
   border: 0;
   background: transparent;
@@ -636,6 +641,10 @@ body:not(.notes-mode) .music-row { margin-bottom: 0; }
 .setting.selected { border-color: var(--green); background: var(--green); color: white; }
 
 .viewer { min-height: 60vh; padding: .7rem; }
+
+.reading-mode .viewer {
+  padding-right: calc(var(--reading-right-inset) + var(--reading-control-size) + .25rem);
+}
 
 body:not(.notes-mode) .viewer { padding-top: .35rem; }
 
