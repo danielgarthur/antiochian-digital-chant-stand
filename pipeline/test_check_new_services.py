@@ -3,6 +3,7 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 import check_new_services
+import build_library
 
 
 def music(*dates, range_=None, source_urls=()):
@@ -92,10 +93,13 @@ class MainTests(unittest.TestCase):
             patch.object(check_new_services, "fetch_json", side_effect=fetch_json),
             patch.object(check_new_services, "antiochian_access_token", return_value="token"),
             patch.object(
-                check_new_services,
+                build_library,
                 "liturgical_texts",
-                side_effect=lambda session, token, day: api_by_day.get(day.isoformat(), []),
+                side_effect=lambda session, token, day: [
+                    {"type": "READ", **service} for service in api_by_day.get(day.isoformat(), [])
+                ],
             ) as liturgical_texts,
+            patch.object(build_library, "listed_service_blobs", return_value=[]),
             patch.object(
                 check_new_services,
                 "write_outputs",
@@ -136,6 +140,21 @@ class MainTests(unittest.TestCase):
         api = {"2026-11-29": [{"url": "https://example.org/nov29.pdf", "label": "Liturgy"}]}
         output, _ = self.run_main(live, api, "2026-11-30")
         self.assertFalse(output[0])
+
+    def test_checks_a_partially_populated_new_weekend(self):
+        live = music(
+            "2027-01-02", "2027-01-03",
+            range_=("2027-01-02", "2027-01-03"),
+        )
+        api = {
+            "2027-01-03": [{
+                "url": "https://example.org/2027-01-03-Great-Vespers.pdf",
+                "label": "Great Vespers",
+                "type": "GREAT_VESPERS",
+            }],
+        }
+        output, _ = self.run_main(live, api, "2027-01-02")
+        self.assertEqual(output, (True, date(2027, 1, 2), date(2027, 1, 3)))
 
 
 class WriteOutputsTests(unittest.TestCase):

@@ -192,7 +192,8 @@ function preferredSettingIndex(piece) {
   let bestIndex = 0;
   let bestRank = Infinity;
   piece.links.forEach((link, index) => {
-    const rank = PREFERRED_SETTINGS.indexOf(link.setting.toUpperCase());
+    const [setting] = link.setting.split("·", 1);
+    const rank = PREFERRED_SETTINGS.indexOf(setting.trim().toUpperCase());
     if (rank >= 0 && rank < bestRank) {
       bestIndex = index;
       bestRank = rank;

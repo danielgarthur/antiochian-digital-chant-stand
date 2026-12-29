@@ -14,6 +14,67 @@ import requests
 
 
 class BuildLibraryTests(unittest.TestCase):
+    def test_names_for_new_service_families_and_legacy_manual_inputs(self):
+        cases = {
+            "Dec 27 2026 VESP.pdf": ("2026-12-27", "VESP"),
+            "Dec 27 2026 Bilingual ORTHROS.pdf": ("2026-12-27", "BILINGUAL_ORTHROS"),
+            "Dec 27 2026 Abbr.pdf": ("2026-12-27", "ABBR"),
+            "2027-01-03-Great-Vespers.pdf": ("2027-01-02", "GREAT_VESPERS"),
+            "2027-01-03-Great-Vespers-English-Arabic.pdf": ("2027-01-02", "BILINGUAL_GREAT_VESPERS"),
+            "2027-01-03-Orthros.pdf": ("2027-01-03", "ORTHROS"),
+            "2027-01-03-Divine-Liturgy-Variables.pdf": ("2027-01-03", "DIVINE_LITURGY_VARIABLES"),
+            "2027-01-03-Abbreviated-Rubrics.pdf": ("2027-01-03", "ABBREVIATED_RUBRICS"),
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(build_library.parse_service_file(Path(name))[:2], expected)
+
+    def test_changeover_discovery_looks_ahead_for_saturday_vespers(self):
+        files = build_library.SERVICE_BLOB_URL
+        labels = {
+            "2026-12-27": [("Dec%2027%202026%20ORTHROS.pdf", "Sunday Orthros")],
+            "2027-01-03": [
+                ("2027-01-03-Great-Vespers.pdf", "Great Vespers"),
+                ("2027-01-03-Orthros.pdf", "Sunday Orthros"),
+            ],
+        }
+        def liturgical_texts(session, token, day):
+            return build_library.api_pdf_services([
+                {"publicUrl": f"{files}/{name}", "typeOfService": f"{label} (PDF)"}
+                for name, label in labels.get(day.isoformat(), [])
+            ])
+
+        first = Mock(content=b"""
+            <EnumerationResults><Blobs>
+              <Blob><Name>2027-01-03-Great-Vespers.pdf</Name></Blob>
+              <Blob><Name>2027-01-03-Great-Vespers.rtf</Name></Blob>
+            </Blobs><NextMarker>page-2</NextMarker></EnumerationResults>
+        """)
+        second = Mock(content=b"""
+            <EnumerationResults><Blobs>
+              <Blob><Name>2027-01-03-Great-Vespers-English-Arabic.pdf</Name></Blob>
+              <Blob><Name>2027-01-03-Abbreviated-Rubrics.pdf</Name></Blob>
+            </Blobs><NextMarker /></EnumerationResults>
+        """)
+        session = Mock()
+        session.get.side_effect = [first, second]
+
+        with patch.object(build_library, "liturgical_texts", side_effect=liturgical_texts) as api:
+            records = list(build_library.discover_service_pdfs(
+                session, "token", date(2026, 12, 27), date(2027, 1, 2)
+            ))
+
+        self.assertEqual(api.call_args.args[-1], date(2027, 1, 3))
+        self.assertEqual(session.get.call_args.kwargs["params"]["marker"], "page-2")
+        self.assertEqual(
+            [(day.isoformat(), service["type"]) for day, _, service in records],
+            [
+                ("2026-12-27", "ORTHROS"),
+                ("2027-01-02", "GREAT_VESPERS"),
+                ("2027-01-02", "BILINGUAL_GREAT_VESPERS"),
+            ],
+        )
+
     def test_optimizer_scans_music_pdfs_but_never_service_notes(self):
         with TemporaryDirectory() as directory:
             docs_dir = Path(directory)

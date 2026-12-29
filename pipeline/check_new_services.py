@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 """Decide whether the live site needs a rebuild because late services were posted.
 
-The archdiocese often posts a month's services only a day or two before the
-month starts, so the Saturday build can miss the end of its range. Every
-Saturday and Sunday has services, so an empty upcoming weekend day on the live
-site means services are probably still missing. Only then is the API asked
-about every date in the deployed range; if it lists PDFs the live site does not
-have, the same range is rebuilt.
+Check upcoming weekends within the deployed range. For the ISO-dated releases,
+a day with a service can still be waiting on other services or editions.
 
 Writes rebuild, start and end to $GITHUB_OUTPUT when it is set.
 """
@@ -21,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from build_library import antiochian_access_token, dates_between, liturgical_texts
+from build_library import FIRST_ISO_WEEKEND, antiochian_access_token, dates_between, discover_service_pdfs
 
 SITE_TIMEZONE = ZoneInfo("America/Chicago")
 SATURDAY, SUNDAY = 5, 6
@@ -112,27 +108,31 @@ def main() -> None:
     print(f"Live site covers {start} to {end}")
 
     empty_days = empty_upcoming_weekend_days(music, start, end, args.today)
-    if not empty_days:
-        print("Every upcoming weekend day has services; nothing to check.")
+    iso_weekend_in_range = any(
+        day.weekday() in (SATURDAY, SUNDAY)
+        for day in dates_between(max(start, args.today, FIRST_ISO_WEEKEND), end)
+    )
+    if not empty_days and not iso_weekend_in_range:
+        print("No upcoming weekends to check for missing services.")
         write_outputs(False, start, end)
         return
-    print("Weekend days without services: " + ", ".join(day.isoformat() for day in empty_days))
+    if empty_days:
+        print("Weekend days without services: " + ", ".join(day.isoformat() for day in empty_days))
 
     report = fetch_json(session, f"{site_url}/data/build-report.json", required=False)
     known = known_source_urls(music, report)
     token = antiochian_access_token(session)
     new_services = []
-    for day in dates_between(start, end):
-        for service in liturgical_texts(session, token, day):
-            if service["url"] not in known:
-                new_services.append((day, service))
+    for day, _, service in discover_service_pdfs(session, token, start, end):
+        if service["url"] not in known:
+            new_services.append((day, service))
 
     for day, service in new_services:
-        print(f"New on the API: {day} {service['label']} {service['url']}")
+        print(f"New service: {day} {service['label']} {service['url']}")
     if new_services:
         print(f"Rebuilding {start} to {end}")
     else:
-        print("The API has nothing the live site lacks yet.")
+        print("No new service PDFs found.")
     write_outputs(bool(new_services), start, end)
 
 

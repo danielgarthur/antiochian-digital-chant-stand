@@ -13,7 +13,8 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
+from xml.etree import ElementTree
 
 import requests
 import pymupdf
@@ -39,12 +40,27 @@ SERVICE_LABELS = {
     "ORTHROS": "Orthros",
     "READ": "Liturgy",
     "VIGIL": "Vigil",
+    "ABBR": "Abbreviated Rubrics",
 }
 SERVICE_RE = re.compile(
-    r"(?P<date>[A-Z][a-z]{2} \d{2} \d{4})\s+(?P<type>VESP|ORTHROS|READ|VIGIL)\.pdf$",
+    r"(?P<date>[A-Z][a-z]{2} \d{2} \d{4})\s+"
+    r"(?P<bilingual>Bilingual\s+)?(?P<type>VESP|ORTHROS|READ|VIGIL|ABBR)\.pdf$",
     re.IGNORECASE,
 )
+ISO_SERVICE_RE = re.compile(
+    r"(?P<date>\d{4}-\d{2}-\d{2})-(?P<type>Great-Vespers|Orthros|Divine-Liturgy-Variables|"
+    r"Abbreviated-Rubrics)(?P<bilingual>-English-Arabic)?\.pdf",
+    re.IGNORECASE,
+)
+ISO_SERVICE_LABELS = {
+    "GREAT_VESPERS": "Great Vespers",
+    "ORTHROS": "Orthros",
+    "DIVINE_LITURGY_VARIABLES": "Divine Liturgy Variables",
+    "ABBREVIATED_RUBRICS": "Abbreviated Rubrics",
+}
 ANTIOCHIAN_BASE_URL = "https://www.antiochian.org"
+SERVICE_BLOB_URL = "https://antiochianprodsa.blob.core.windows.net/servicetexts"
+FIRST_ISO_WEEKEND = date(2027, 1, 2)
 ANTIOCHIAN_CLIENT_ID = "antiochian_api"
 ANTIOCHIAN_CLIENT_SECRET_ENV = "ANTIOCHIAN_CLIENT_SECRET"
 API_SERVICE_CACHE_PREFIX = "api-service-"
@@ -100,9 +116,31 @@ def canonical_service_type(service_type: str) -> str:
         family = "ORTHROS"
     elif unqualified in {"READ", "LITURGY"} or "DIVINE_LITURGY" in unqualified:
         family = "READ"
+    elif unqualified == "ABBR":
+        family = "ABBREVIATED_RUBRICS"
     else:
         family = unqualified
     return f"BILINGUAL_{family}" if bilingual else family
+
+
+def iso_service_file(filename: str) -> tuple[date, str, str] | None:
+    match = ISO_SERVICE_RE.fullmatch(filename)
+    if not match:
+        return None
+    try:
+        day = date.fromisoformat(match["date"])
+    except ValueError:
+        return None
+    service_type = match["type"].upper().replace("-", "_")
+    label = ISO_SERVICE_LABELS[service_type]
+    # The new Sunday Great Vespers editions are named for the liturgical
+    # Sunday and served the preceding Saturday evening.
+    if service_type == "GREAT_VESPERS" and day.weekday() == 6:
+        day -= timedelta(days=1)
+    if match["bilingual"]:
+        service_type = f"BILINGUAL_{service_type}"
+        label = f"Bilingual - {label}"
+    return day, service_type, label
 
 
 def api_pdf_services(payload: object) -> list[dict[str, str]]:
@@ -121,8 +159,13 @@ def api_pdf_services(payload: object) -> list[dict[str, str]]:
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.path.lower().endswith(".pdf"):
             continue
-        label = api_service_label(type_of_service)
-        services.append({"url": url, "label": label, "type": api_service_type(label)})
+        iso_service = iso_service_file(Path(unquote(parsed.path)).name)
+        if iso_service:
+            _, service_type, label = iso_service
+        else:
+            label = api_service_label(type_of_service)
+            service_type = api_service_type(label)
+        services.append({"url": url, "label": label, "type": service_type})
     return services
 
 
@@ -135,6 +178,63 @@ def liturgical_texts(session: requests.Session, token: str, day: date) -> list[d
     )
     response.raise_for_status()
     return api_pdf_services(response.json())
+
+
+def listed_service_blobs(session: requests.Session, month: str):
+    """Yield the recognized dated PDFs in a public Azure month listing."""
+    params = {"restype": "container", "comp": "list", "prefix": f"{month}-"}
+    while True:
+        response = session.get(SERVICE_BLOB_URL, params=params, timeout=30)
+        response.raise_for_status()
+        listing = ElementTree.fromstring(response.content)
+        if listing.tag != "EnumerationResults":
+            raise ValueError("unexpected service blob listing")
+        for blob in listing.findall("./Blobs/Blob/Name"):
+            name = blob.text or ""
+            service = iso_service_file(name)
+            if service:
+                day, service_type, label = service
+                yield day, {
+                    "url": f"{SERVICE_BLOB_URL}/{quote(name)}",
+                    "label": label,
+                    "type": service_type,
+                }
+        marker = listing.findtext("NextMarker")
+        if not marker:
+            return
+        params["marker"] = marker
+
+
+def discover_service_pdfs(session: requests.Session, token: str, start: date, end: date):
+    """Use the API manifest and fill missing dated service families from Azure."""
+    last_lookup = end
+    if end >= FIRST_ISO_WEEKEND and end.weekday() == 5:
+        last_lookup += timedelta(days=1)
+    months = set()
+    seen = set()
+    advertised = set()
+    for day in dates_between(start, last_lookup):
+        if day >= FIRST_ISO_WEEKEND:
+            months.add(day.isoformat()[:7])
+        for position, service in enumerate(liturgical_texts(session, token, day)):
+            url = service["url"]
+            iso_service = iso_service_file(Path(unquote(urlparse(url).path)).name)
+            served_day = iso_service[0] if iso_service else day
+            if not start <= served_day <= end or (served_day, url) in seen:
+                continue
+            seen.add((served_day, url))
+            advertised.add((served_day, canonical_service_type(service["type"])))
+            yield served_day, position, service
+
+    for month in sorted(months):
+        try:
+            for position, (day, service) in enumerate(listed_service_blobs(session, month)):
+                key = (day, canonical_service_type(service["type"]))
+                if start <= day <= end and key not in advertised:
+                    advertised.add(key)
+                    yield day, 1000 + position, service
+        except (requests.RequestException, ElementTree.ParseError, ValueError) as error:
+            print(f"Could not list service PDFs for {month}: {error}", file=sys.stderr)
 
 
 def antiochian_access_token(session: requests.Session) -> str:
@@ -210,75 +310,79 @@ def download_service_pdfs(
     refresh: bool,
     report: dict | None = None,
 ) -> list[dict]:
-    """Discover service PDFs through the API and cache every advertised PDF."""
+    """Discover and cache service PDFs for the requested service dates."""
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
     token = antiochian_access_token(session)
     discovered = []
-    for day in dates_between(start, end):
+    for day, position, service in discover_service_pdfs(session, token, start, end):
         day_string = day.isoformat()
-        services = liturgical_texts(session, token, day)
-        print(f"Found {len(services)} PDF services for {day_string}")
-        for position, service in enumerate(services):
-            remote_name = unquote(urlparse(service["url"]).path).rsplit("/", 1)[-1]
-            safe_name = re.sub(r"[^A-Za-z0-9_. -]+", "-", remote_name).strip(". ")
-            if not safe_name:
-                safe_name = f"service-{position + 1}.pdf"
-            url_digest = hashlib.sha256(service["url"].encode()).hexdigest()[:8]
-            destination = INPUT_DIR / (
-                f"{API_SERVICE_CACHE_PREFIX}{day_string}-{url_digest}-{safe_name}"
-            )
-            cached_is_valid = destination.exists() and is_complete_pdf_file(destination)
-            if cached_is_valid and not refresh:
-                print(f"Using cached service: {destination.name}")
-            else:
-                if destination.exists() and not cached_is_valid:
-                    print(f"Cached service is incomplete; redownloading: {destination.name}")
-                print(f"Downloading {service['url']}")
-                try:
-                    pdf_response = session.get(service["url"], timeout=60)
-                    pdf_response.raise_for_status()
-                    if not is_complete_pdf(pdf_response.content):
-                        raise ValueError("response was not a complete PDF")
-                    atomic_write(destination, pdf_response.content)
-                    print(f"  saved {destination.name}")
-                except (requests.RequestException, ValueError) as error:
-                    if cached_is_valid:
-                        print(
-                            f"Could not refresh service PDF {service['url']}; using cached copy: {error}",
-                            file=sys.stderr,
+        remote_name = unquote(urlparse(service["url"]).path).rsplit("/", 1)[-1]
+        safe_name = re.sub(r"[^A-Za-z0-9_. -]+", "-", remote_name).strip(". ")
+        if not safe_name:
+            safe_name = f"service-{position + 1}.pdf"
+        url_digest = hashlib.sha256(service["url"].encode()).hexdigest()[:8]
+        destination = INPUT_DIR / (
+            f"{API_SERVICE_CACHE_PREFIX}{day_string}-{url_digest}-{safe_name}"
+        )
+        cached_is_valid = destination.exists() and is_complete_pdf_file(destination)
+        if cached_is_valid and not refresh:
+            print(f"Using cached service: {destination.name}")
+        else:
+            if destination.exists() and not cached_is_valid:
+                print(f"Cached service is incomplete; redownloading: {destination.name}")
+            print(f"Downloading {service['url']}")
+            try:
+                pdf_response = session.get(service["url"], timeout=60)
+                pdf_response.raise_for_status()
+                if not is_complete_pdf(pdf_response.content):
+                    raise ValueError("response was not a complete PDF")
+                atomic_write(destination, pdf_response.content)
+                print(f"  saved {destination.name}")
+            except (requests.RequestException, ValueError) as error:
+                if cached_is_valid:
+                    print(
+                        f"Could not refresh service PDF {service['url']}; using cached copy: {error}",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(f"Skipping service PDF {service['url']}: {error}", file=sys.stderr)
+                    if report is not None:
+                        report["missingFiles"].append(
+                            {
+                                "kind": "service",
+                                "label": service["label"],
+                                "url": service["url"],
+                                "reason": str(error),
+                            }
                         )
-                    else:
-                        print(f"Skipping service PDF {service['url']}: {error}", file=sys.stderr)
-                        if report is not None:
-                            report["missingFiles"].append(
-                                {
-                                    "kind": "service",
-                                    "label": service["label"],
-                                    "url": service["url"],
-                                    "reason": str(error),
-                                }
-                            )
-                        continue
-            discovered.append(
-                {
-                    "date": day_string,
-                    "type": service["type"],
-                    "label": service["label"],
-                    "path": destination,
-                    "order": position,
-                    "sourceUrl": service["url"],
-                }
-            )
+                    continue
+        discovered.append(
+            {
+                "date": day_string,
+                "type": service["type"],
+                "label": service["label"],
+                "path": destination,
+                "order": position,
+                "sourceUrl": service["url"],
+            }
+        )
     return discovered
 
 
 def parse_service_file(path: Path) -> tuple[str | None, str, str]:
+    iso_service = iso_service_file(path.name)
+    if iso_service:
+        day, service_type, label = iso_service
+        return day.isoformat(), service_type, label
     match = SERVICE_RE.search(path.name)
     if not match:
         return None, "OTHER", path.stem
     day = datetime.strptime(match.group("date"), "%b %d %Y").date().isoformat()
     service_type = match.group("type").upper()
-    return day, service_type, SERVICE_LABELS[service_type]
+    label = SERVICE_LABELS[service_type]
+    if match["bilingual"]:
+        return day, f"BILINGUAL_{service_type}", f"Bilingual - {label}"
+    return day, service_type, label
 
 
 def content_filename(source_url: str, digest: str) -> str:

@@ -1,9 +1,8 @@
 name: Watch for late services
 
 # The archdiocese often posts a month's services only a day or two before the
-# month starts, after the Saturday build has run. Once a day, look for an empty
-# upcoming weekend day on the live site; only then ask the API, and rebuild the
-# deployed range if it lists PDFs the site does not have yet.
+# month starts, after the Saturday build has run. Check upcoming weekends for
+# missing services and rebuild the deployed range when new PDFs appear.
 
 on:
   schedule:
